@@ -19,6 +19,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 默认版本取自 `desktop/mygo.json`，可用 `-Version` 覆盖。
 
+Windows CI 在通过干净安装、v0.9.0 升级和重启回归后，会把安装包和 SHA-256 校验文件上传到 `ResearchAssistant-windows-installer-<commit>`。
+
 需要 Go 1.27.3、Node.js 22+ 与 `PATH` 中的 `makensis`；Go 不在 `PATH` 时传 `-Go C:\path\to\go.exe`。`-SkipFrontend`、`-SkipRuntime`、`-SkipInstaller` 与 `-Output` 可缩小构建范围。设置 `UV_EXE` 可把 `uv.exe` 复制进安装包。
 
 ## 运行安装包

@@ -268,7 +268,7 @@ docker compose down
 
 桌面外壳负责启动后端与沙箱，并提供托盘、设置、诊断和更新能力。
 
-1. 运行已构建的 `ResearchAssistant-0.9.0-Setup.exe`。默认构建输出位于 `desktop/dist/`；构建方法见[桌面打包说明](desktop/build/README.md)。
+1. 已发布的 Windows 安装包为 `ResearchAssistant-0.9.0-Setup.exe`。从源码构建时，安装包写入 `desktop/dist/`，版本取自 `desktop/mygo.json`。 [桌面打包说明](desktop/build/README.md)
 2. 首次启动填写模型服务地址、模型名称和 API Key，并在模型设置中确认上下文容量。
 3. 在「设置 → 运行模式」选择 Sandbox Provider。`auto` 会优先使用 Docker；Docker 不可用且 native 可用时使用 native。
 4. 新建对话，输入研究目标或上传资料，选择运行权限后发送。

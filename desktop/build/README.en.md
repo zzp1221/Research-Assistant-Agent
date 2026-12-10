@@ -10,6 +10,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 The default version comes from `desktop/mygo.json`. Pass `-Version` to override it.
 
+After the clean install, v0.9.0 upgrade, and restart checks pass, Windows CI uploads the installer and its SHA-256 file as `ResearchAssistant-windows-installer-<commit>`.
+
 `build.ps1` runs the whole pipeline:
 
 1. Builds the React frontend (`npm --prefix research-assistant/frontend run build`) and copies its `dist` to `desktop/webui/dist`, which the Go binary embeds.
