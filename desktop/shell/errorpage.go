@@ -79,6 +79,20 @@ func loadingPageHTML(status Status) string {
   <h1>正在启动本地服务…</h1>
   <p>首次启动可能需要准备 Python 运行时。</p>
 </div>
+<script>
+async function checkStartup() {
+  try {
+    const response = await fetch("/desktop/state", { cache: "no-store" });
+    const { state } = await response.json();
+    if (state === "running" || state === "failed") {
+      location.replace("/");
+      return;
+    }
+  } catch {}
+  setTimeout(checkStartup, 500);
+}
+checkStartup();
+</script>
 </body>
 </html>`
 }

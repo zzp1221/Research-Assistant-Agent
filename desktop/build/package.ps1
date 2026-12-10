@@ -1,5 +1,5 @@
 param(
-  [string]$Version = "0.9.0",
+  [string]$Version = "",
   [string]$Configuration = "Release",
   [string]$MyGoBin = "",
   [string]$RuntimeBin = "",
@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $desktopRoot = Split-Path -Parent $PSScriptRoot
+if (-not $Version) { $Version = (Get-Content (Join-Path $desktopRoot 'mygo.json') -Raw | ConvertFrom-Json).version }
 if (-not $MyGoBin) { $MyGoBin = Join-Path $desktopRoot "build\mygo\windows-amd64" }
 if (-not $RuntimeBin) {
   $RuntimeBin = Join-Path $desktopRoot "build\runtime"

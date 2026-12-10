@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -176,9 +177,23 @@ func TestDiagnosticsEndpoint(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(shell.cfg.LogDir, "shell.log"), []byte("hello shell"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	response := doRequest(shell.Handler(), http.MethodPost, "/desktop/diagnostics")
-	if response.Code != http.StatusOK {
-		t.Fatalf("diagnostics = %d %s", response.Code, response.Body.String())
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	launch, err := client.Get(shell.LaunchURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = launch.Body.Close()
+	response, err := client.Post(shell.ProxyURL()+"/desktop/diagnostics", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("diagnostics = %d", response.StatusCode)
 	}
 	body, _ := io.ReadAll(response.Body)
 	var payload struct {
@@ -189,6 +204,69 @@ func TestDiagnosticsEndpoint(t *testing.T) {
 	}
 	if _, err := os.Stat(payload.Path); err != nil {
 		t.Fatalf("diagnostics file: %v", err)
+	}
+}
+
+func TestDesktopLaunchExchangesOneTimeTokenForAnHttpOnlySession(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/me" && r.Header.Get("Authorization") == "" {
+			http.Error(w, "no backend token", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+	shell := newTestShell(t, backend)
+	if err := shell.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	defer shell.Stop(context.Background())
+	launchURL := shell.LaunchURL()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	launch, err := client.Get(launchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = launch.Body.Close()
+	cookies := launch.Cookies()
+	if launch.StatusCode != http.StatusSeeOther || launch.Header.Get("Location") != "/" ||
+		len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+		t.Fatalf("invalid desktop launch response: %d", launch.StatusCode)
+	}
+	replay, err := client.Get(launchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = replay.Body.Close()
+	if replay.StatusCode != http.StatusNotFound {
+		t.Fatalf("launch replay status = %d", replay.StatusCode)
+	}
+	if err := shell.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodGet, shell.ProxyURL()+"/api/me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anonymous, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous request status = %d", anonymous.StatusCode)
+	}
+	request = request.Clone(context.Background())
+	request.AddCookie(cookies[0])
+	authorized, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = authorized.Body.Close()
+	if authorized.StatusCode != http.StatusOK {
+		t.Fatalf("authorized request status = %d", authorized.StatusCode)
 	}
 }
 

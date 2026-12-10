@@ -268,7 +268,7 @@ See the [application guide](research-assistant/README.en.md) for deployment and 
 
 The desktop shell starts the backend and sandbox and provides tray controls, settings, diagnostics, and updates.
 
-1. Run a built `ResearchAssistant-0.9.0-Setup.exe`. The default build output is `desktop/dist/`; see the [packaging guide](desktop/build/README.en.md) to build it.
+1. The published Windows installer is `ResearchAssistant-0.9.0-Setup.exe`. When building from source, find the installer in `desktop/dist/` with the version from `desktop/mygo.json`. [Packaging guide](desktop/build/README.en.md)
 2. Enter your model endpoint, model name, and API key during onboarding, then confirm its context capacity in model settings.
 3. Select a Sandbox Provider under Settings → Runtime Mode. `auto` prefers Docker and selects native when Docker is unavailable and native is supported.
 4. Start a chat, enter a goal or upload material, select execution permissions, and send.
@@ -556,7 +556,7 @@ Building requires Go 1.27.3, Node.js 22+, and NSIS `makensis` on `PATH`. From th
 
 ```powershell
 npm --prefix research-assistant/frontend ci
-powershell -ExecutionPolicy Bypass -File desktop/build/build.ps1 -Version 0.9.0
+powershell -ExecutionPolicy Bypass -File desktop/build/build.ps1
 ```
 
 See [development and testing](#development-and-testing) for pure-logic tests and Windows cross-builds, and the [build guide](desktop/build/README.en.md) for packaging options.

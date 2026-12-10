@@ -1,10 +1,10 @@
 ﻿; ResearchAssistant per-user installer.
-; Build with: makensis /DVERSION=0.9.0 installer.nsi after staging
+; Build with: makensis /DVERSION=0.9.1 installer.nsi after staging
 ; ResearchAssistant.exe (from the MyGo build), backend.exe, sandbox.exe and
 ; optionally uv.exe.
 Unicode true
 !ifndef VERSION
-  !define VERSION "0.9.0"
+  !define VERSION "0.9.1"
 !endif
 Name "ResearchAssistant"
 OutFile "ResearchAssistant-Setup.exe"

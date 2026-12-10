@@ -148,7 +148,7 @@ func main() {
 
 		mainWindow = mygo.NewWindow(mygo.WindowOptions{
 			Title:           "ResearchAssistant",
-			URL:             proxyURL,
+			URL:             desktopShell.LaunchURL(),
 			Width:           1440,
 			Height:          900,
 			MinWidth:        960,
@@ -168,11 +168,6 @@ func main() {
 		go func() {
 			if err := desktopShell.Start(shellCtx); err != nil {
 				log.Printf("desktop shell failed to start: %v", err)
-			}
-			// The loading page does not poll; reload it into the running app
-			// or the error page once Start returns.
-			if win := mainWindow; win != nil {
-				win.Page().Reload()
 			}
 			status := desktopShell.Status()
 			trayState.SetStatus(tray.Status{Running: status.State == shell.StateRunning, ProxyURL: status.ProxyURL})

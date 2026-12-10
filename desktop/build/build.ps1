@@ -1,5 +1,5 @@
 param(
-  [string]$Version = "0.9.0",
+  [string]$Version = "",
   [string]$Output = "dist",
   [string]$Go = "go",
   [switch]$SkipFrontend,
@@ -29,6 +29,10 @@ $sandboxDir = Join-Path $repoRoot "research-assistant\docker-sandbox"
 $webuiDir = Join-Path $desktopRoot "webui\dist"
 $runtimeDir = Join-Path $desktopRoot "build\runtime"
 $mygoDir = Join-Path $desktopRoot "build\mygo\windows-amd64"
+$mygoConfig = Join-Path $desktopRoot "mygo.json"
+$originalConfig = [IO.File]::ReadAllText($mygoConfig)
+$config = $originalConfig | ConvertFrom-Json
+if (-not $Version) { $Version = $config.version }
 
 if (-not $SkipFrontend) {
   Write-Host "building frontend"
@@ -56,13 +60,10 @@ if (-not $SkipRuntime) {
 
 Write-Host "building ResearchAssistant.exe with MyGo"
 $env:RA_APP_VERSION = $Version
-$mygoConfig = Join-Path $desktopRoot "mygo.json"
-$originalConfig = [IO.File]::ReadAllText($mygoConfig)
 Push-Location $desktopRoot
 try {
   # mygo build links the configuration version into the executable; keep it
   # in step with the installer version for this build.
-  $config = $originalConfig | ConvertFrom-Json
   $config.version = $Version
   $json = $config | ConvertTo-Json -Depth 10
   [IO.File]::WriteAllText($mygoConfig, $json + "`n", [Text.UTF8Encoding]::new($false))

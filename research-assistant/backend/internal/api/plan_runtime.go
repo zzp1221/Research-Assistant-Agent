@@ -121,9 +121,11 @@ func RegisterPlanRuntimeRoutes(
 ) {
 	planStorePath := strings.TrimSpace(os.Getenv("PLAN_STORE_PATH"))
 	var planStore store.PlanStore = store.NewMemoryPlanStore()
+	var planLoadErr error
 	if path := planStorePath; path != "" {
 		fileStore, err := store.NewFilePlanStore(path)
 		if err != nil {
+			planLoadErr = err
 			log.Printf("plan store init failed, falling back to memory: %v", err)
 		} else {
 			planStore = fileStore
@@ -132,6 +134,7 @@ func RegisterPlanRuntimeRoutes(
 			}
 		}
 	}
+	registerDesktopIdentity(apiGroup, planStore, planLoadErr)
 	// Projects are a lightweight owner-scoped metadata store. They live next to
 	// the plan store by default so a restart keeps the plan library grouping.
 	var projectStore project.Store = project.NewMemoryStore()
