@@ -1,10 +1,11 @@
 param(
-  [string]$Version = "0.9.0",
+  [string]$Version = "",
   [string]$CertPath = "",
   [string]$CertPassword = "",
   [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
 $ErrorActionPreference = "Stop"
+if (-not $Version) { $Version = (Get-Content (Join-Path $PSScriptRoot '../mygo.json') -Raw | ConvertFrom-Json).version }
 if (-not (Test-Path $CertPath)) { throw "certificate not found: $CertPath" }
 $files = @("ResearchAssistant.exe", "backend.exe", "sandbox.exe", "uv.exe")
 foreach ($file in $files) {

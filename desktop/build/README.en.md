@@ -5,8 +5,10 @@
 ## One command
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1 -Version 0.9.0
+powershell -ExecutionPolicy Bypass -File build.ps1
 ```
+
+The default version comes from `desktop/mygo.json`. Pass `-Version` to override it.
 
 `build.ps1` runs the whole pipeline:
 
@@ -26,7 +28,7 @@ Run `ResearchAssistant-<version>-Setup.exe` from a normal user folder such as De
 ## Package only
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File package.ps1 -Version 0.9.0 `
+powershell -ExecutionPolicy Bypass -File package.ps1 `
   -MyGoBin "desktop\build\mygo\windows-amd64" `
   -RuntimeBin "desktop\build\runtime"
 ```

@@ -562,7 +562,7 @@ Windows 桌面客户端是 0.9.0 的首发交付形态，位于 `desktop/`（独
 
 ```powershell
 npm --prefix research-assistant/frontend ci
-powershell -ExecutionPolicy Bypass -File desktop/build/build.ps1 -Version 0.9.0
+powershell -ExecutionPolicy Bypass -File desktop/build/build.ps1
 ```
 
 纯逻辑测试与 Windows 交叉构建见[开发与测试](#开发与测试)；打包选项见[构建指南](desktop/build/README.md)。

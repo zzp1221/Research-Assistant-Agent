@@ -2,7 +2,7 @@
   "name": "ResearchAssistant",
   "slug": "research-assistant",
   "identifier": "com.deepseek.researchassistant",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "publisher": "DeepSeek",
   "copyright": "Copyright © 2026 DeepSeek",
   "main": ".",

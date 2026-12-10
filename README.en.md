@@ -556,7 +556,7 @@ Building requires Go 1.27.3, Node.js 22+, and NSIS `makensis` on `PATH`. From th
 
 ```powershell
 npm --prefix research-assistant/frontend ci
-powershell -ExecutionPolicy Bypass -File desktop/build/build.ps1 -Version 0.9.0
+powershell -ExecutionPolicy Bypass -File desktop/build/build.ps1
 ```
 
 See [development and testing](#development-and-testing) for pure-logic tests and Windows cross-builds, and the [build guide](desktop/build/README.en.md) for packaging options.
