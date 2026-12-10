@@ -7,10 +7,15 @@ import (
 	"strings"
 )
 
-// InstallDir is the per-user installation directory.
+// InstallDir locates the desktop child executables.
 func InstallDir() string {
 	if configured := strings.TrimSpace(os.Getenv("RA_INSTALL_DIR")); configured != "" {
 		return filepath.Clean(configured)
+	}
+	if executable, err := os.Executable(); err == nil {
+		if bundledDir := bundledInstallDir(executable); bundledDir != "" {
+			return bundledDir
+		}
 	}
 	base := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
 	if base == "" {
@@ -21,6 +26,17 @@ func InstallDir() string {
 		}
 	}
 	return filepath.Join(base, "Programs", "ResearchAssistant")
+}
+
+func bundledInstallDir(executable string) string {
+	dir := filepath.Dir(executable)
+	for _, name := range []string{"backend.exe", "sandbox.exe"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return ""
+		}
+	}
+	return dir
 }
 
 // DataDir is the writable application data directory.

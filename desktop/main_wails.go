@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"research-assistant-desktop/bridge"
 	"research-assistant-desktop/crashdump"
 	"research-assistant-desktop/paths"
+	"research-assistant-desktop/proxy"
 	"research-assistant-desktop/settings"
 	"research-assistant-desktop/shell"
 	"research-assistant-desktop/tray"
@@ -75,6 +78,9 @@ func main() {
 		RestartBaseDelay:    time.Second,
 		HealthCheckInterval: 5 * time.Second,
 	})
+	if err := desktopShell.Prepare(); err != nil {
+		log.Fatalf("prepare desktop shell: %v", err)
+	}
 	trayState := tray.New()
 	var appCtx context.Context
 	notify := func(title, body string) {
@@ -100,7 +106,7 @@ func main() {
 		Width:  1440,
 		Height: 900,
 		AssetServer: &assetserver.Options{
-			Handler: desktopShell.Handler(),
+			Handler: wailsAssetHandler(desktopShell),
 		},
 		Bind: []interface{}{api},
 		OnStartup: func(ctx context.Context) {
@@ -141,6 +147,22 @@ func main() {
 		log.Fatal(err)
 	}
 	_ = os.Remove(filepath.Join(dataDir, "lock"))
+}
+
+func wailsAssetHandler(desktopShell *shell.Shell) http.Handler {
+	origin := "wails://wails"
+	if goruntime.GOOS == "windows" {
+		origin = "http://wails.localhost"
+	}
+	handler := desktopShell.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !proxy.SameOriginRequest(r, origin) {
+			http.Error(w, "cross-origin desktop request rejected", http.StatusForbidden)
+			return
+		}
+		// Wails invokes this asset handler directly from its native WebView.
+		handler.ServeHTTP(w, desktopShell.SessionRequest(r))
+	})
 }
 
 func appVersion() string {

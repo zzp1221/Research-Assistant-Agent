@@ -84,19 +84,21 @@ type Config struct {
 type Shell struct {
 	cfg Config
 
-	mu         sync.RWMutex
-	status     Status
-	settings   settings.Settings
-	paths      settings.Paths
-	ports      settings.Ports
-	backendTok string
-	sandboxTok string
-	sup        *supervisor.Supervisor
-	server     *http.Server
-	listener   net.Listener
-	proxyURL   string
-	handler    http.Handler
-	monitorOff context.CancelFunc
+	mu           sync.RWMutex
+	status       Status
+	settings     settings.Settings
+	paths        settings.Paths
+	ports        settings.Ports
+	backendTok   string
+	sandboxTok   string
+	launchToken  string
+	sessionToken string
+	sup          *supervisor.Supervisor
+	server       *http.Server
+	listener     net.Listener
+	proxyURL     string
+	handler      http.Handler
+	monitorOff   context.CancelFunc
 }
 
 // New creates a Shell.
@@ -113,6 +115,14 @@ func (s *Shell) Prepare() error {
 	if s.listener != nil {
 		return nil
 	}
+	launchToken, err := randomToken()
+	if err != nil {
+		return err
+	}
+	sessionToken, err := randomToken()
+	if err != nil {
+		return err
+	}
 	listenAddr := s.cfg.ListenAddr
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:0"
@@ -124,6 +134,8 @@ func (s *Shell) Prepare() error {
 	server := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	s.listener = listener
 	s.server = server
+	s.launchToken = launchToken
+	s.sessionToken = sessionToken
 	s.proxyURL = "http://" + listener.Addr().String()
 	s.status.ProxyURL = s.proxyURL
 	go func() {
@@ -146,6 +158,13 @@ func (s *Shell) Start(ctx context.Context) error {
 	cfg, err := settings.Load(s.cfg.SettingsPath)
 	if err != nil {
 		return s.fail(fmt.Errorf("load settings: %w", err))
+	}
+	if err := s.Prepare(); err != nil {
+		return s.fail(err)
+	}
+	identitySecret, err := settings.DesktopCookieSecret(s.cfg.DataDir)
+	if err != nil {
+		return s.fail(fmt.Errorf("load desktop cookie signing key: %w", err))
 	}
 	apiKey := ""
 	if s.cfg.SecretStore != nil {
@@ -191,11 +210,24 @@ func (s *Shell) Start(ctx context.Context) error {
 	if runner == nil {
 		runner = supervisor.ExecRunner{}
 	}
+	backendEnv := settings.BackendEnv(cfg, dataPaths, ports, backendToken, sandboxToken)
+	backendEnv = append(backendEnv,
+		"IDENTITY_COOKIE_SECRET="+identitySecret,
+		"RA_DESKTOP_IDENTITY_PATH="+filepath.Join(dataPaths.DataDir, "desktop-owner"),
+	)
+	s.mu.RLock()
+	proxyConfig := proxy.Config{BackendURL: backendURL, StaticFS: s.cfg.StaticFS,
+		BackendToken: backendToken, SessionToken: s.sessionToken, Origin: s.proxyURL}
+	s.mu.RUnlock()
+	proxyHandler, err := proxy.New(proxyConfig)
+	if err != nil {
+		return s.fail(fmt.Errorf("create proxy: %w", err))
+	}
 	sup := supervisor.New(supervisor.Config{
 		Backend: supervisor.CommandSpec{
 			Path: s.cfg.BackendPath,
 			Args: s.cfg.BackendArgs,
-			Env:  settings.WithAPIKey(settings.BackendEnv(cfg, dataPaths, ports, backendToken, sandboxToken), apiKey),
+			Env:  settings.WithAPIKey(backendEnv, apiKey),
 		},
 		Sandbox: supervisor.CommandSpec{
 			Path: s.cfg.SandboxPath,
@@ -214,15 +246,6 @@ func (s *Shell) Start(ctx context.Context) error {
 	s.mu.Unlock()
 	if err := sup.Start(ctx); err != nil {
 		return s.fail(fmt.Errorf("start services: %w", err))
-	}
-	proxyHandler, err := proxy.New(proxy.Config{BackendURL: backendURL, StaticFS: s.cfg.StaticFS})
-	if err != nil {
-		_ = sup.Stop(context.Background())
-		return s.fail(fmt.Errorf("create proxy: %w", err))
-	}
-	if err := s.Prepare(); err != nil {
-		_ = sup.Stop(context.Background())
-		return s.fail(err)
 	}
 	s.mu.Lock()
 	s.settings = cfg
@@ -254,6 +277,8 @@ func (s *Shell) Stop(ctx context.Context) error {
 	s.server = nil
 	listener := s.listener
 	s.listener = nil
+	s.launchToken = ""
+	s.sessionToken = ""
 	sup := s.sup
 	s.sup = nil
 	s.status.State = StateStopped
@@ -354,6 +379,19 @@ func (s *Shell) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/desktop/") {
+		if r.URL.Path == desktopSessionPath {
+			s.openDesktopSession(w, r)
+			return
+		}
+		if r.URL.Path != "/desktop/state" {
+			s.mu.RLock()
+			status := proxy.SessionStatus(r, s.proxyURL, s.sessionToken)
+			s.mu.RUnlock()
+			if status != http.StatusOK {
+				http.Error(w, http.StatusText(status), status)
+				return
+			}
+		}
 		s.handleDesktop(w, r)
 		return
 	}

@@ -57,6 +57,98 @@ func TestProxyRejectsCrossOriginAndForeignHost(t *testing.T) {
 	}
 }
 
+func TestAuthenticatedProxyForwardsOnlyAuthorizedWebViewRequests(t *testing.T) {
+	requests := make(chan *http.Request, 1)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Clone(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+	const origin = "http://127.0.0.1:48291"
+	handler, err := New(Config{BackendURL: backend.URL, BackendToken: "backend-token", SessionToken: "webview-token", Origin: origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, origin+"/api/me", nil)
+	request.Header.Set("Authorization", "Bearer caller-token")
+	request.Header.Set("Connection", "Authorization")
+	request.Header.Set("Sec-Fetch-Site", "same-origin")
+	request.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "webview-token"})
+	request.AddCookie(&http.Cookie{Name: "sa_uid", Value: "owner.signature"})
+	request.AddCookie(&http.Cookie{Name: "sa_sid", Value: "session.signature"})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("authorized proxy response = %d %q", response.Code, response.Body.String())
+	}
+	select {
+	case forwarded := <-requests:
+		if forwarded.Header.Get("Authorization") != "Bearer backend-token" {
+			t.Fatal("proxy did not use the backend bearer token")
+		}
+		if want := "sa_uid=owner.signature; sa_sid=session.signature"; forwarded.Header.Get("Cookie") != want {
+			t.Fatalf("forwarded cookies = %q, want %q", forwarded.Header.Get("Cookie"), want)
+		}
+	default:
+		t.Fatal("authorized request did not reach the backend")
+	}
+
+	for _, tc := range []struct {
+		name, host, requestOrigin, site string
+		cookies                         []string
+		want                            int
+	}{
+		{name: "no desktop session", want: http.StatusUnauthorized},
+		{name: "stale desktop session", cookies: []string{"old-webview-token"}, want: http.StatusUnauthorized},
+		{name: "ambiguous desktop session", cookies: []string{"webview-token", "old-webview-token"}, want: http.StatusUnauthorized},
+		{name: "different loopback host or port", host: "127.0.0.1:48292", cookies: []string{"webview-token"}, want: http.StatusForbidden},
+		{name: "different loopback origin", requestOrigin: "http://127.0.0.1:48292", cookies: []string{"webview-token"}, want: http.StatusForbidden},
+		{name: "same-site different origin without Origin", site: "same-site", cookies: []string{"webview-token"}, want: http.StatusForbidden},
+		{name: "cross-site without Origin", site: "cross-site", cookies: []string{"webview-token"}, want: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, origin+"/api/me", nil)
+			if tc.host != "" {
+				request.Host = tc.host
+			}
+			request.Header.Set("Origin", tc.requestOrigin)
+			request.Header.Set("Sec-Fetch-Site", tc.site)
+			request.Header.Set("Authorization", "Bearer backend-token")
+			for _, value := range tc.cookies {
+				request.AddCookie(&http.Cookie{Name: SessionCookieName, Value: value})
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != tc.want {
+				t.Fatalf("response = %d %q, want %d", response.Code, response.Body.String(), tc.want)
+			}
+			select {
+			case <-requests:
+				t.Fatal("rejected request reached the backend")
+			default:
+			}
+		})
+	}
+}
+
+func TestProxyRejectsInvalidAuthenticationConfig(t *testing.T) {
+	for _, cfg := range []Config{
+		{BackendToken: "backend-token", SessionToken: "webview-token"},
+		{BackendToken: "backend-token", Origin: "http://127.0.0.1:48291"},
+		{SessionToken: "webview-token", Origin: "http://127.0.0.1:48291"},
+		{BackendToken: "backend-token", SessionToken: "webview-token", Origin: "http://example.com"},
+		{BackendToken: "backend-token", SessionToken: "webview-token", Origin: "http://127.0.0.1:48291/bootstrap"},
+		{BackendURL: "http://example.com", BackendToken: "backend-token", SessionToken: "webview-token", Origin: "http://127.0.0.1:48291"},
+	} {
+		if cfg.BackendURL == "" {
+			cfg.BackendURL = "http://127.0.0.1:1"
+		}
+		if _, err := New(cfg); err == nil {
+			t.Errorf("accepted invalid authentication config with backend %q and origin %q", cfg.BackendURL, cfg.Origin)
+		}
+	}
+}
+
 func TestProxyForwardsSSEChunks(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

@@ -148,6 +148,7 @@ func SetupRoutes(r *gin.Engine) {
 	r.GET("/openapi.json", serveOpenAPI)
 	apiGroup := r.Group("/api")
 	apiGroup.Use(APIAuthMiddleware())
+	RegisterPlanRuntimeRoutes(apiGroup, p, librarianAgent, dataAgent, coderAgent, researchCodingAgent, benchmarkAgent, chatAgent, answerAgent)
 	apiGroup.GET("/openapi.json", serveOpenAPI)
 	apiGroup.GET("/sandbox/capabilities", func(c *gin.Context) {
 		capabilities, err := sb.Capabilities(c.Request.Context())
@@ -164,7 +165,6 @@ func SetupRoutes(r *gin.Engine) {
 			c.Status(204)
 		})
 
-		RegisterPlanRuntimeRoutes(apiGroup, p, librarianAgent, dataAgent, coderAgent, researchCodingAgent, benchmarkAgent, chatAgent, answerAgent)
 		registerModelProfileRoutes(apiGroup)
 		RegisterUploadRoutes(apiGroup)
 		RegisterLiteratureRoutes(apiGroup)
