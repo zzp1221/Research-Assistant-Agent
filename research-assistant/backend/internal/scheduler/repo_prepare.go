@@ -530,7 +530,7 @@ func cloneFirstAvailableRepository(ctx context.Context, candidateURLs []string, 
 	}
 
 	attempts := make([]string, 0, len(candidateURLs)*2)
-	if cachedURL, cachedWorkspace := findCachedRepositoryWorkspace(candidateURLs, revision); cachedWorkspace != "" {
+	if cachedURL, cachedWorkspace := findCachedRepositoryWorkspace(ctx, candidateURLs, revision); cachedWorkspace != "" {
 		freshWorkspace, err := cloneCachedGitRepository(ctx, cachedURL, cachedWorkspace, revision)
 		if err == nil {
 			attempts = append(attempts, fmt.Sprintf("%s: immutable Git cache clone from %s", cachedURL, cachedWorkspace))
@@ -555,8 +555,9 @@ func cloneFirstAvailableRepository(ctx context.Context, candidateURLs []string, 
 	return "", "", attempts, fmt.Errorf("clone repo failed after %d candidate(s): %s", len(candidateURLs), strings.Join(attempts, " | "))
 }
 
-func findCachedRepositoryWorkspace(candidateURLs []string, revision string) (string, string) {
-	entries, err := os.ReadDir(os.TempDir())
+func findCachedRepositoryWorkspace(ctx context.Context, candidateURLs []string, revision string) (string, string) {
+	cacheRoot := os.TempDir()
+	entries, err := os.ReadDir(cacheRoot)
 	if err != nil {
 		return "", ""
 	}
@@ -570,17 +571,12 @@ func findCachedRepositoryWorkspace(candidateURLs []string, revision string) (str
 			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "research-assistant_repo_workspace_") {
 				continue
 			}
-			workspacePath := filepath.Join(os.TempDir(), entry.Name())
-			if info, err := os.Stat(filepath.Join(workspacePath, ".git")); err != nil || !info.IsDir() {
+			workspacePath := filepath.Join(cacheRoot, entry.Name())
+			if info, err := os.Lstat(filepath.Join(workspacePath, ".git")); err != nil || !info.IsDir() {
 				continue
 			}
-			if workspaceMatchesRepoURL(workspacePath, normalizedURL) {
-				if revision != "" {
-					source, err := readRepositorySourceMarker(workspacePath)
-					if err != nil || !strings.EqualFold(source.Commit, revision) {
-						continue
-					}
-				}
+			expected := cachedRepositoryCommit(workspacePath, normalizedURL, revision)
+			if expected != "" && strings.EqualFold(repositoryCommit(ctx, workspacePath), expected) {
 				return normalizedURL, workspacePath
 			}
 		}
@@ -588,24 +584,40 @@ func findCachedRepositoryWorkspace(candidateURLs []string, revision string) (str
 	return "", ""
 }
 
+// The source marker is written only after acquisition commits a usable HEAD.
+// Git writes its remote configuration before fetching, so config alone is not
+// evidence that a workspace can be reused.
+func cachedRepositoryCommit(workspacePath, repoURL, revision string) string {
+	source, err := readRepositorySourceMarker(workspacePath)
+	if err != nil || normalizeGitHubRepoURL(source.RepoURL) != normalizeGitHubRepoURL(repoURL) || !validGitCommit(source.Commit) {
+		return ""
+	}
+	if revision != "" && !strings.EqualFold(source.Commit, revision) {
+		return ""
+	}
+	return source.Commit
+}
+
 func cloneCachedGitRepository(ctx context.Context, repoURL, cachedWorkspace, revision string) (string, error) {
+	expected := cachedRepositoryCommit(cachedWorkspace, repoURL, revision)
+	if expected == "" {
+		return "", fmt.Errorf("cached repository has no matching committed source marker")
+	}
 	workspacePath, err := os.MkdirTemp("", "research-assistant_repo_workspace_")
 	if err != nil {
 		return "", fmt.Errorf("create cached repo workspace: %w", err)
 	}
 	cloneCtx, cancel := context.WithTimeout(ctx, envDuration("REPO_LOCAL_CLONE_TIMEOUT", 45*time.Second))
 	defer cancel()
-	cmd := exec.CommandContext(cloneCtx, "git", "clone", "--local", "--no-hardlinks", cachedWorkspace, workspacePath)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	output, err := cmd.CombinedOutput()
+	output, err := runRepositoryGitCommand(cloneCtx, "clone", "--local", "--no-hardlinks", cachedWorkspace, workspacePath)
 	if err != nil {
 		_ = os.RemoveAll(workspacePath)
 		return "", fmt.Errorf("clone cached Git commit: %w (%s)", err, strings.TrimSpace(string(output)))
 	}
 	commit := repositoryCommit(ctx, workspacePath)
-	if revision != "" && !strings.EqualFold(commit, revision) {
+	if !strings.EqualFold(commit, expected) {
 		_ = os.RemoveAll(workspacePath)
-		return "", fmt.Errorf("cached repository commit %q does not match requested revision %q", commit, revision)
+		return "", fmt.Errorf("cached repository commit %q does not match source marker %q", commit, expected)
 	}
 	if err := writeRepositorySourceMarker(workspacePath, repositorySourceMarker{
 		RepoURL: repoURL, Commit: commit, Acquisition: "git_local_cache_clone",
@@ -614,19 +626,6 @@ func cloneCachedGitRepository(ctx context.Context, repoURL, cachedWorkspace, rev
 		return "", err
 	}
 	return workspacePath, nil
-}
-
-func workspaceMatchesRepoURL(workspacePath string, repoURL string) bool {
-	if source, err := readRepositorySourceMarker(workspacePath); err == nil {
-		return normalizeGitHubRepoURL(source.RepoURL) == normalizeGitHubRepoURL(repoURL)
-	}
-	raw, err := os.ReadFile(filepath.Join(workspacePath, ".git", "config"))
-	if err != nil {
-		return false
-	}
-	config := strings.ToLower(string(raw))
-	repoURL = strings.ToLower(normalizeGitHubRepoURL(repoURL))
-	return repoURL != "" && (strings.Contains(config, repoURL) || strings.Contains(config, repoURL+".git"))
 }
 
 func cloneRepositoryWithRetry(ctx context.Context, repoURL, workspacePath, revision string, attempts *[]string) error {
@@ -659,13 +658,17 @@ func cloneRepositoryWithRetry(ctx context.Context, repoURL, workspacePath, revis
 		cancel()
 		if err == nil {
 			commit := repositoryCommit(ctx, workspacePath)
-			if markerErr := writeRepositorySourceMarker(workspacePath, repositorySourceMarker{
-				RepoURL: repoURL, Commit: commit, Acquisition: "git_shallow_clone",
-			}); markerErr != nil {
-				return markerErr
+			if !validGitCommit(commit) {
+				err = fmt.Errorf("cloned repository has no valid HEAD commit")
+			} else {
+				if markerErr := writeRepositorySourceMarker(workspacePath, repositorySourceMarker{
+					RepoURL: repoURL, Commit: commit, Acquisition: "git_shallow_clone",
+				}); markerErr != nil {
+					return markerErr
+				}
+				*attempts = append(*attempts, fmt.Sprintf("%s: git shallow clone ok", repoURL))
+				return nil
 			}
-			*attempts = append(*attempts, fmt.Sprintf("%s: git shallow clone ok", repoURL))
-			return nil
 		}
 
 		msg := strings.TrimSpace(string(output))
@@ -792,7 +795,7 @@ func resetRepositoryWorkspace(workspacePath string) error {
 func repositoryCommit(ctx context.Context, workspacePath string) string {
 	commandCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(commandCtx, "git", "-C", workspacePath, "rev-parse", "HEAD")
+	cmd := exec.CommandContext(commandCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "HEAD^{commit}")
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.Output()
 	if err != nil {

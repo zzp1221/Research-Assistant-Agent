@@ -415,19 +415,19 @@ func buildCustomBenchmarkInputs(intent models.IntentContext) map[string]any {
 	}
 	for key, patterns := range map[string][]string{
 		"benchmark_input_column": {
-			`(?i)(?:输入列|input(?:\s+column)?)\s*(?:是|为|[:：=])?\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)`,
+			`(?i)(?:输入列|\binput(?:\s+column)?\b)\s*(?:是|为|\bis\b|[:：=])?\s*["']?([A-Za-z_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)`,
 		},
 		"benchmark_target_column": {
-			`(?i)(?:标签列|目标列|label(?:\s+column)?|target(?:\s+column)?)\s*(?:是|为|[:：=])?\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)`,
+			`(?i)(?:标签列|目标列|\b(?:label|target)(?:\s+column)?\b)\s*(?:是|为|\bis\b|[:：=])?\s*["']?([A-Za-z_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)`,
 		},
 		"benchmark_group_column": {
-			`(?i)(?:分组列|group(?:\s+column)?)\s*(?:是|为|[:：=])?\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)`,
+			`(?i)(?:分组列|\bgroup(?:\s+column)?\b)\s*(?:是|为|\bis\b|[:：=])?\s*["']?([A-Za-z_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)`,
 		},
 		"benchmark_time_column": {
-			`(?i)(?:时间列|time(?:\s+column)?|timestamp(?:\s+column)?)\s*(?:是|为|[:：=])?\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)`,
+			`(?i)(?:时间列|\b(?:time|timestamp)(?:\s+column)?\b)\s*(?:是|为|\bis\b|[:：=])?\s*["']?([A-Za-z_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)`,
 		},
 		"benchmark_primary_metric": {
-			`(?i)(?:主指标|primary\s+metric|指标)\s*(?:是|为|[:：=])?\s*["']?([A-Za-z_][A-Za-z0-9_@.-]*)`,
+			`(?i)(?:主指标|\bprimary\s+metric\b|指标)\s*(?:是|为|\bis\b|[:：=])?\s*["']?([A-Za-z_](?:[A-Za-z0-9_@.-]*[A-Za-z0-9_@-])?)`,
 		},
 	} {
 		for _, pattern := range patterns {

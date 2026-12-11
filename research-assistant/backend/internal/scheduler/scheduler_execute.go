@@ -198,10 +198,11 @@ executionLoop:
 	}
 }
 
-// ExecuteTask runs one task from a stored plan without mutating the plan
-// lifecycle. It is used by the owner-scoped "run this node" endpoint, where the
-// task inputs and artifacts must come from the persisted plan rather than from
-// an arbitrary client payload.
+// ErrTaskAwaitingRuntimeApproval means execution will wait for a recorded decision.
+var ErrTaskAwaitingRuntimeApproval = errors.New("task is awaiting runtime approval")
+
+// ExecuteTask runs one task from a stored plan. The owner-scoped "run this node"
+// endpoint uses the same runtime approval rules as automatic dispatch.
 func (s *Scheduler) ExecuteTask(ctx context.Context, planID, taskID string) (*models.TaskExecutionResult, error) {
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("scheduler store is nil")
@@ -229,6 +230,16 @@ func (s *Scheduler) ExecuteTask(ctx context.Context, planID, taskID string) (*mo
 	// started behind the scheduler's back.
 	if err := dispatchLegality(plan, task); err != nil {
 		return nil, err
+	}
+	action, pending, err := s.prepareRuntimeGate(planID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if pending {
+		return nil, ErrTaskAwaitingRuntimeApproval
+	}
+	if action != nil && action.Status == models.RuntimeActionRejected {
+		return nil, fmt.Errorf("%w: runtime approval was rejected", errTaskNotDispatchable)
 	}
 	// Single-node execution is still spend: honour the plan and user budget
 	// gates and settle measured usage exactly like a scheduled task.

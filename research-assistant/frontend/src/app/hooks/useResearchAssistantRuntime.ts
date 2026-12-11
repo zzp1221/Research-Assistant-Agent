@@ -1582,6 +1582,11 @@ export function useResearchAssistantRuntime(options: UseResearchAssistantRuntime
 
               updateNodeVisualState(task.ID, 'completed');
             },
+            onAwaitingApproval: async () => {
+              if (!stillCurrent()) return;
+              updateNodeVisualState(task.ID, 'awaiting_approval');
+              await depsRef.current.refreshPlanState?.();
+            },
             onError: (errorMessage) => {
               throw new Error(errorMessage);
             },
