@@ -27,6 +27,7 @@ func (r *planRuntime) getRuntimeActions(c *gin.Context) {
 	if !ok {
 		return
 	}
+	plan = r.sweepLazyTimeouts(plan)
 	c.JSON(http.StatusOK, gin.H{"actions": plan.RuntimeActions})
 }
 
@@ -35,6 +36,7 @@ func (r *planRuntime) decideRuntimeAction(c *gin.Context) {
 	if !ok {
 		return
 	}
+	plan = r.sweepLazyTimeouts(plan)
 	var payload runtimeDecisionPayload
 	if err := c.ShouldBindJSON(&payload); err != nil {
 		if r.respondSealedPlanStoreError(c, err) {

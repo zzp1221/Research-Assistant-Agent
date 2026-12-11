@@ -121,11 +121,11 @@ func (a *ResearchCodingAgent) ExecuteTask(ctx context.Context, task *models.Task
 	logToContext(ctx, "[%s] executing %s", a.Name, task.Type)
 	switch task.Type {
 	case "experiment_dataset_prepare":
-		return a.withTaskNetwork(ctx, task, func() error { return a.executeExperimentDatasetPrepare(ctx, task) })
+		return a.executeExperimentDatasetPrepare(ctx, task)
 	case "experiment_spec":
 		return a.executeExperimentSpec(ctx, task)
 	case "experiment_run":
-		return a.withTaskNetwork(ctx, task, func() error { return a.executeExperimentRun(ctx, task) })
+		return a.executeExperimentRun(ctx, task)
 	case "experiment_validate":
 		return a.executeExperimentValidation(ctx, task)
 	case "dataset_profile":
@@ -133,17 +133,17 @@ func (a *ResearchCodingAgent) ExecuteTask(ctx context.Context, task *models.Task
 	case "benchmark_adapter_generate":
 		return a.executeAdapterGeneration(ctx, task)
 	case "benchmark_adapter_preflight":
-		return a.withTaskNetwork(ctx, task, func() error { return a.executeAdapterPreflight(ctx, task) })
+		return a.executeAdapterPreflight(ctx, task)
 	case "benchmark_execute":
-		return a.withTaskNetwork(ctx, task, func() error { return a.executeBenchmark(ctx, task) })
+		return a.executeBenchmark(ctx, task)
 	case "benchmark_validate":
 		return a.executeBenchmarkValidation(ctx, task)
 	case "autoresearch_spec":
 		return a.executeAutoResearchSpec(ctx, task)
 	case "autoresearch_run":
-		return a.withTaskNetwork(ctx, task, func() error { return a.executeAutoResearchRun(ctx, task) })
+		return a.executeAutoResearchRun(ctx, task)
 	case "autoresearch_validate":
-		return a.withTaskNetwork(ctx, task, func() error { return a.executeAutoResearchValidation(ctx, task) })
+		return a.executeAutoResearchValidation(ctx, task)
 	case "paper_code_execute", "fix_and_rerun":
 		return a.withTaskNetwork(ctx, task, func() error { return a.executePaperCodeTask(ctx, task, sharedContext) })
 	case "reproduction_spec":

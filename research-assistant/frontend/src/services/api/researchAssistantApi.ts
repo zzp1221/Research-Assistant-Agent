@@ -554,6 +554,7 @@ export const executePlanTaskStream = async (
   handlers: {
     onLog: (line: string) => void;
     onResult: (rawData: string) => void;
+    onAwaitingApproval: () => void | Promise<void>;
     onError: (errorMessage: string) => void;
   },
 ): Promise<void> => {
@@ -609,6 +610,9 @@ export const executePlanTaskStream = async (
       } else if (event.type === DIRECT_EXECUTION_EVENTS.RESULT) {
         receivedResult = true;
         handlers.onResult(event.data);
+      } else if (event.type === DIRECT_EXECUTION_EVENTS.AWAITING_APPROVAL) {
+        await handlers.onAwaitingApproval();
+        return;
       } else if (event.type === DIRECT_EXECUTION_EVENTS.ERROR) {
         handlers.onError(event.data);
         return;

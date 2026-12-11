@@ -22,6 +22,7 @@ export const PLAN_EVENTS = {
 export const DIRECT_EXECUTION_EVENTS = {
   LOG: 'log',
   HEARTBEAT: 'heartbeat',
+  AWAITING_APPROVAL: 'awaiting_approval',
   RESULT: 'result',
   ERROR: 'error',
 } as const;

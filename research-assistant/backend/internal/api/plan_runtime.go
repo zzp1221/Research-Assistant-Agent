@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -975,7 +976,7 @@ func (r *planRuntime) executePlan(c *gin.Context) {
 		respondPlanStoreError(c, err)
 		return
 	} else {
-		plan = fresh
+		plan = r.sweepLazyTimeouts(fresh)
 	}
 	if plan.Paused {
 		c.JSON(http.StatusConflict, gin.H{"error": "plan is paused; resume it before running", "code": "plan_paused", "remediation": errorRemediation("plan_paused")})
@@ -1208,6 +1209,7 @@ func (r *planRuntime) executeTask(c *gin.Context) {
 	if !ok {
 		return
 	}
+	plan = r.sweepLazyTimeouts(plan)
 	task := findPlanTask(plan, c.Param("taskId"))
 	if task == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
@@ -1292,6 +1294,10 @@ func (r *planRuntime) executeTask(c *gin.Context) {
 			case outcome := <-outcomeChannel:
 				for len(logChannel) > 0 {
 					c.SSEvent("log", <-logChannel)
+				}
+				if errors.Is(outcome.err, scheduler.ErrTaskAwaitingRuntimeApproval) {
+					c.SSEvent("awaiting_approval", outcome.err.Error())
+					return false
 				}
 				if outcome.err != nil {
 					c.SSEvent("error", outcome.err.Error())

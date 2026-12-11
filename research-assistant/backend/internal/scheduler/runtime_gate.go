@@ -67,23 +67,29 @@ func runtimeActionForTask(plan *models.PlanGraph, task *models.TaskNode) (models
 				"models": spec.ModelRefs,
 			}, "high", true
 		}
-	case "paper_code_execute", "fix_and_rerun", "benchmark_execute",
-		"benchmark_adapter_preflight", "benchmark_split_materialize", "benchmark_dataset_audit",
-		"autoresearch_run", "autoresearch_validate", "experiment_run", "experiment_dataset_prepare",
-		"framework_run_left", "framework_run_right":
-		// Execution tasks may fetch datasets, model weights or repositories.
-		// Request an explicit network decision in confirm mode; full_access
-		// auto-approves it. Simple offline code execution is not gated.
+	}
+	if requestsRuntimeNetwork(task, spec) {
 		details := map[string]any{"network_access": true, "task_type": task.Type}
-		if len(spec.DatasetRefs) > 0 {
-			details["datasets"] = spec.DatasetRefs
-		}
-		if len(spec.ModelRefs) > 0 {
-			details["models"] = spec.ModelRefs
-		}
-		return models.RuntimeActionNetworkAccess, "运行阶段访问网络", details, "medium", true
+		return models.RuntimeActionNetworkAccess, "允许此任务访问网络", details, "medium", true
 	}
 	return "", "", nil, "", false
+}
+
+// Data preparation, benchmark execution and candidate validation use materialized
+// inputs and stay offline, even when another task in the plan needs network access.
+func requestsRuntimeNetwork(task *models.TaskNode, spec models.ReproductionRuntimeSpec) bool {
+	if task == nil {
+		return false
+	}
+	switch task.Type {
+	case "paper_code_execute", "fix_and_rerun":
+		return spec.NetworkAccess
+	case "execute_code":
+		requested, _ := task.Inputs["network_access"].(bool)
+		return requested
+	default:
+		return false
+	}
 }
 
 // runtimeActionTitle keeps the approval copy honest: a plotting plan is not a
@@ -201,14 +207,6 @@ func (s *Scheduler) prepareRuntimeGate(planID, taskID string) (*models.RuntimeAc
 			Status:      models.RuntimeActionPending,
 			RequestedAt: now,
 		}
-		// One approved network decision covers the rest of the plan so users are
-		// not prompted once per execution node.
-		if kind == models.RuntimeActionNetworkAccess && planHasApprovedNetworkAccess(plan) {
-			action.Status = models.RuntimeActionApproved
-			action.AutoApproved = true
-			action.DecidedAt = &now
-			action.DecidedBy = "prior_approval"
-		}
 		plan.RuntimeActions = append(plan.RuntimeActions, *action)
 		task.RuntimeActionIDs = append(task.RuntimeActionIDs, action.ID)
 		if plan.RuntimePolicy.Mode == models.RuntimePermissionFullAccess {
@@ -217,10 +215,6 @@ func (s *Scheduler) prepareRuntimeGate(planID, taskID string) (*models.RuntimeAc
 			action.DecidedAt = &now
 			action.DecidedBy = "policy:full_access"
 			plan.RuntimeActions[len(plan.RuntimeActions)-1] = *action
-			return nil
-		}
-		if action.Status == models.RuntimeActionApproved && action.AutoApproved {
-			// Covered by a previous explicit approval for this plan.
 			return nil
 		}
 		task.Status = models.StatusAwaitingApproval
@@ -256,31 +250,65 @@ func (s *Scheduler) prepareRuntimeGate(planID, taskID string) (*models.RuntimeAc
 	return action, pending, nil
 }
 
-// planHasApprovedNetworkAccess reports whether the user already approved a
-// network action for this plan.
-func planHasApprovedNetworkAccess(plan *models.PlanGraph) bool {
-	if plan == nil {
-		return false
-	}
-	for _, action := range plan.RuntimeActions {
-		if action.Kind == models.RuntimeActionNetworkAccess && action.Status == models.RuntimeActionApproved && !action.AutoApproved {
-			return true
-		}
-	}
-	return false
-}
-
 func findRuntimeAction(plan *models.PlanGraph, taskID string, kind models.RuntimeActionKind) *models.RuntimeActionRequest {
 	if plan == nil {
 		return nil
 	}
-	for i := range plan.RuntimeActions {
+	for i := len(plan.RuntimeActions) - 1; i >= 0; i-- {
 		action := &plan.RuntimeActions[i]
-		if action.TaskID == taskID && action.Kind == kind {
-			return action
+		if action.TaskID != taskID || action.Kind != kind {
+			continue
 		}
+		// Preserve historical actions in the audit trail. Only use decisions
+		// made for this task, including its own full_access decision.
+		if kind == models.RuntimeActionNetworkAccess && action.DecidedBy == "prior_approval" {
+			continue
+		}
+		return action
 	}
 	return nil
+}
+
+// Cancel the legacy blanket network requests before they can expire and block
+// plans restored after an upgrade. Keep the decisions in the audit history.
+func cancelObsoleteNetworkApprovals(plan *models.PlanGraph, now time.Time) []models.PlanEvent {
+	var events []models.PlanEvent
+	spec := runtimeSpecForPlan(plan)
+	for i := range plan.RuntimeActions {
+		action := &plan.RuntimeActions[i]
+		if action.Kind != models.RuntimeActionNetworkAccess || action.Status != models.RuntimeActionPending || action.Details["network_access"] != true {
+			continue
+		}
+		task := getNodeByID(plan, action.TaskID)
+		if task == nil || requestsRuntimeNetwork(task, spec) {
+			continue
+		}
+		action.Status = models.RuntimeActionCanceled
+		action.DecidedAt = &now
+		action.DecidedBy = "system:offline_task"
+		action.DecisionNote = "task does not require network access"
+		if task.Status == models.StatusAwaitingApproval && pendingRuntimeActionFor(plan, task.ID) == nil {
+			task.Status = models.StatusPending
+			task.UpdatedAt = now
+		}
+		events = append(events, models.PlanEvent{
+			PlanID: plan.ID, TaskID: task.ID, EventType: "runtime_action_resolved",
+			TaskStatus: string(task.Status),
+			Payload:    map[string]any{"action": action, "reason": "offline_task"}, Timestamp: now,
+		})
+	}
+	if len(events) > 0 {
+		if plan.Status == models.StatusAwaitingApproval && !hasAwaitingApproval(plan) && !hasPendingRuntimeAction(plan) {
+			plan.Status = models.StatusPending
+			if countInProgress(plan) > 0 {
+				plan.Status = models.StatusInProgress
+			}
+		}
+		plan.UpdatedAt = now
+		updateApprovalWaitWindow(plan, now)
+		fillMeta(plan)
+	}
+	return events
 }
 
 func hasAwaitingApproval(plan *models.PlanGraph) bool {

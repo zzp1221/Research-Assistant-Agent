@@ -182,40 +182,64 @@ func TestAttentionAblationRunnerUsesSelectedTreeBranches(t *testing.T) {
 	}
 }
 
-func TestWorkspaceMatchesRepoURL(t *testing.T) {
+func TestCachedRepositoryCommitRequiresMatchingMarker(t *testing.T) {
 	workspace := t.TempDir()
-	gitDir := filepath.Join(workspace, ".git")
-	if err := os.MkdirAll(gitDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	config := `[remote "origin"]
-	url = https://github.com/harvardnlp/annotated-transformer.git
-`
-	if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte(config), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !workspaceMatchesRepoURL(workspace, "https://github.com/harvardnlp/annotated-transformer") {
-		t.Fatalf("expected workspace to match repo URL")
-	}
-	if workspaceMatchesRepoURL(workspace, "https://github.com/example/other") {
-		t.Fatalf("did not expect workspace to match unrelated repo URL")
-	}
-}
-
-func TestWorkspaceMatchesRepoURLFromArchiveMarker(t *testing.T) {
-	workspace := t.TempDir()
+	const repoURL = "https://github.com/example/research"
+	const commit = "4debc58a83377b18be81ae1e5969a300736b2fac"
 	if err := writeRepositorySourceMarker(workspace, repositorySourceMarker{
-		RepoURL:     "https://github.com/mem0ai/mem0",
-		Commit:      "4debc58a83377b18be81ae1e5969a300736b2fac",
-		Acquisition: "github_codeload_archive",
+		RepoURL: repoURL, Commit: commit, Acquisition: "git_shallow_clone",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !workspaceMatchesRepoURL(workspace, "https://github.com/mem0ai/mem0.git") {
-		t.Fatal("expected archive-backed workspace to match repository URL")
+	if got := cachedRepositoryCommit(workspace, repoURL+".git", strings.ToUpper(commit)); got != commit {
+		t.Fatalf("cached repository commit = %q, want %q", got, commit)
 	}
-	if workspaceMatchesRepoURL(workspace, "https://github.com/microsoft/graphrag") {
-		t.Fatal("did not expect archive-backed workspace to match another URL")
+	if got := cachedRepositoryCommit(workspace, "https://github.com/example/other", ""); got != "" {
+		t.Fatalf("accepted a marker for another repository: %q", got)
+	}
+	if got := cachedRepositoryCommit(workspace, repoURL, strings.Repeat("b", 40)); got != "" {
+		t.Fatalf("accepted a marker for another revision: %q", got)
+	}
+}
+
+func TestFindCachedRepositoryWorkspaceSkipsIncompleteClone(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	cacheRoot := t.TempDir()
+	t.Setenv("TMPDIR", cacheRoot)
+	t.Setenv("TMP", cacheRoot)
+	t.Setenv("TEMP", cacheRoot)
+
+	const repoURL = "https://github.com/example/research"
+	incomplete := filepath.Join(cacheRoot, "research-assistant_repo_workspace_0")
+	runGitTestCommand(t, cacheRoot, "init", incomplete)
+	runGitTestCommand(t, incomplete, "remote", "add", "origin", repoURL)
+	if _, workspace := findCachedRepositoryWorkspace(context.Background(), []string{repoURL}, ""); workspace != "" {
+		t.Fatalf("selected unfinished Git clone: %s", workspace)
+	}
+	if _, err := cloneCachedGitRepository(context.Background(), repoURL, incomplete, ""); err == nil {
+		t.Fatal("local cache clone accepted a repository without a HEAD commit")
+	}
+
+	complete := filepath.Join(cacheRoot, "research-assistant_repo_workspace_1")
+	runGitTestCommand(t, cacheRoot, "init", complete)
+	runGitTestCommand(t, complete, "config", "user.email", "tests@example.com")
+	runGitTestCommand(t, complete, "config", "user.name", "Research Assistant Agent Tests")
+	if err := os.WriteFile(filepath.Join(complete, "apriori.py"), []byte("print('fixture')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCommand(t, complete, "add", "apriori.py")
+	runGitTestCommand(t, complete, "commit", "-m", "fixture")
+	commit := runGitTestOutput(t, complete, "rev-parse", "HEAD")
+	if err := writeRepositorySourceMarker(complete, repositorySourceMarker{
+		RepoURL: repoURL, Commit: commit, Acquisition: "git_shallow_clone",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, workspace := findCachedRepositoryWorkspace(context.Background(), []string{repoURL}, "")
+	if workspace != complete {
+		t.Fatalf("cache selected %q, want completed workspace %q", workspace, complete)
 	}
 }
 
@@ -233,8 +257,10 @@ func TestCloneCachedGitRepositoryUsesCommittedTree(t *testing.T) {
 	}
 	runGitTestCommand(t, source, "add", "candidate.py")
 	runGitTestCommand(t, source, "commit", "-m", "fixture")
+	const repoURL = "https://github.com/example/research"
+	commit := runGitTestOutput(t, source, "rev-parse", "HEAD")
 	if err := writeRepositorySourceMarker(source, repositorySourceMarker{
-		RepoURL: "https://github.com/example/research", Acquisition: "git_shallow_clone",
+		RepoURL: repoURL, Commit: commit, Acquisition: "git_shallow_clone",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +274,7 @@ func TestCloneCachedGitRepositoryUsesCommittedTree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cloned, err := cloneCachedGitRepository(context.Background(), "https://github.com/example/research", source, "")
+	cloned, err := cloneCachedGitRepository(context.Background(), repoURL, source, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,8 +293,15 @@ func TestCloneCachedGitRepositoryUsesCommittedTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if marker.Acquisition != "git_local_cache_clone" || marker.Commit == "" {
+	if marker.Acquisition != "git_local_cache_clone" || marker.Commit != commit {
 		t.Fatalf("unexpected cloned source marker: %#v", marker)
+	}
+
+	// A cache source can change after discovery. Never publish a clone of a
+	// different HEAD even if git clone itself succeeds.
+	runGitTestCommand(t, source, "commit", "-am", "changed HEAD")
+	if _, err := cloneCachedGitRepository(context.Background(), repoURL, source, ""); err == nil {
+		t.Fatal("local cache clone accepted a HEAD different from its source marker")
 	}
 }
 

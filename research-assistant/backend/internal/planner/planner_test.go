@@ -643,3 +643,17 @@ func TestValidatePlanGraphRejectsSelfRequiredArtifact(t *testing.T) {
 		t.Fatal("self-required artifact must be rejected")
 	}
 }
+
+func TestBenchmarkColumnHintsAcceptEnglishCopula(t *testing.T) {
+	intent := models.IntentContext{RawIntent: "Run a classification benchmark on the supplied labeled tabular dataset. Input column is features; label column is label. Group column is sample_group. Timestamp column is created_at. Primary metric is accuracy."}
+	got := buildCustomBenchmarkInputs(intent)
+	for field, want := range map[string]string{
+		"benchmark_input_column": "features", "benchmark_target_column": "label",
+		"benchmark_group_column": "sample_group", "benchmark_time_column": "created_at",
+		"benchmark_primary_metric": "accuracy",
+	} {
+		if got[field] != want {
+			t.Errorf("%s = %q, want %q", field, got[field], want)
+		}
+	}
+}

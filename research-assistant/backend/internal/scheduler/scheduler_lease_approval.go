@@ -127,23 +127,25 @@ func budgetExceeded(plan *models.PlanGraph) bool {
 // actual awaiting-approval state so the execution budget can be paused.
 func (s *Scheduler) syncApprovalWaitWindow(planID string) error {
 	return s.store.UpdatePlan(planID, func(plan *models.PlanGraph) error {
-		now := time.Now()
-		waiting := hasAwaitingApproval(plan)
-		if waiting && plan.Usage.ApprovalWaitingSince == nil {
-			plan.Usage.ApprovalWaitingSince = &now
-			plan.UpdatedAt = now
-			return nil
-		}
-		if !waiting && plan.Usage.ApprovalWaitingSince != nil {
-			waited := now.Sub(*plan.Usage.ApprovalWaitingSince)
-			if waited > 0 {
-				plan.Usage.ApprovalWaitSeconds += int(waited / time.Second)
-			}
-			plan.Usage.ApprovalWaitingSince = nil
-			plan.UpdatedAt = now
-		}
+		updateApprovalWaitWindow(plan, time.Now())
 		return nil
 	})
+}
+
+func updateApprovalWaitWindow(plan *models.PlanGraph, now time.Time) {
+	waiting := hasAwaitingApproval(plan)
+	if waiting && plan.Usage.ApprovalWaitingSince == nil {
+		plan.Usage.ApprovalWaitingSince = &now
+		plan.UpdatedAt = now
+	}
+	if !waiting && plan.Usage.ApprovalWaitingSince != nil {
+		waited := now.Sub(*plan.Usage.ApprovalWaitingSince)
+		if waited > 0 {
+			plan.Usage.ApprovalWaitSeconds += int(waited / time.Second)
+		}
+		plan.Usage.ApprovalWaitingSince = nil
+		plan.UpdatedAt = now
+	}
 }
 
 // expireApprovalActions turns every pending runtime action that exceeded
@@ -155,6 +157,9 @@ func (s *Scheduler) expireApprovalActions(planID string) (bool, error) {
 	events := []models.PlanEvent{}
 	err := s.store.UpdatePlan(planID, func(plan *models.PlanGraph) error {
 		now := time.Now()
+		if !isTerminalStatus(plan.Status) {
+			events = append(events, cancelObsoleteNetworkApprovals(plan, now)...)
+		}
 		for i := range plan.RuntimeActions {
 			action := &plan.RuntimeActions[i]
 			if action.Status != models.RuntimeActionPending {
@@ -239,7 +244,7 @@ func (s *Scheduler) expireApprovalActions(planID string) (bool, error) {
 	// sandbox cleanup, budget release, memory record and callback belong to the
 	// shared one-shot pipeline, so this path cannot publish a second terminal
 	// event or claim the marker before finishExternalTerminal runs.
-	if expired {
+	if len(events) > 0 {
 		s.notifyProgress()
 	}
 	return expired, nil

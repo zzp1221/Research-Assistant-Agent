@@ -58,11 +58,7 @@ func (a *CoderAgent) installMissingPythonModule(ctx context.Context, sandboxID s
 	if pipArgsErr != nil {
 		return false, pipArgsErr
 	}
-	closeNetwork, networkErr := openSandboxNetwork(ctx, a.Sandbox, sandboxID, "bridge")
-	if networkErr != nil {
-		return false, networkErr
-	}
-	defer closeNetwork()
+	// The execution task owns the already approved network window.
 	execStarted := time.Now()
 	res, err := a.Sandbox.ExecCommandStream(ctx, sandboxID, pipArgs, func(stream string, line string) {
 		logToContext(ctx, "[%s] pip %s: %s", a.Name, stream, line)
@@ -118,8 +114,8 @@ func (a *CoderAgent) executeCodeInSandbox(ctx context.Context, task *models.Task
 		defer a.Sandbox.CleanupSandbox(context.Background(), sandboxID)
 	}
 
-	// Network egress for code execution is only opened when the plan approved a
-	// network_access runtime action; otherwise the sandbox stays offline.
+	// An approved network action opens egress for this task, including its
+	// bounded missing-module recovery.
 	if taskNeedsNetwork(task) {
 		closeNetwork, networkErr := openSandboxNetwork(ctx, a.Sandbox, sandboxID, "bridge")
 		if networkErr != nil {
@@ -145,7 +141,6 @@ func (a *CoderAgent) executeCodeInSandbox(ctx context.Context, task *models.Task
 	// 又缺 matplotlib"时只恢复一次就放弃。
 	const maxModuleRecoveries = 3
 	moduleRecoveries := 0
-	installedModules := make([]string, 0, maxModuleRecoveries)
 	var (
 		res *sandbox.PythonRunResponse
 		err error
@@ -187,10 +182,9 @@ func (a *CoderAgent) executeCodeInSandbox(ctx context.Context, task *models.Task
 
 		// 第一层兜底：模块缺失时优先在当前运行时最小补装，再重跑；循环直到
 		// 补齐所有缺失模块或达到上限。
-		if moduleRecoveries < maxModuleRecoveries {
+		if taskNeedsNetwork(task) && moduleRecoveries < maxModuleRecoveries {
 			if retried, installErr := a.installMissingPythonModule(ctx, sandboxID, errText); installErr == nil && retried {
 				moduleRecoveries++
-				installedModules = append(installedModules, extractMissingPythonModule(errText))
 				logToContext(ctx, "[%s] runtime missing-module recovery %d/%d applied for %s", a.Name, moduleRecoveries, maxModuleRecoveries, extractMissingPythonModule(errText))
 				continue
 			} else if installErr != nil {
@@ -228,7 +222,7 @@ func (a *CoderAgent) executeCodeInSandbox(ctx context.Context, task *models.Task
 			task.Metadata["missing_requirements"] = []models.MissingRequirement{{
 				Kind:        "dependency_missing",
 				Name:        missingModule,
-				Detail:      fmt.Sprintf("模块 %s 在运行时缺失；已自动补装 %d 个模块仍未解决", missingModule, len(installedModules)),
+				Detail:      fmt.Sprintf("模块 %s 在运行时缺失", missingModule),
 				Remediation: "把该模块加入 dependency_spec 或在预装科学栈镜像中提供。",
 			}}
 		}

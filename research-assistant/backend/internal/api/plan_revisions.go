@@ -622,7 +622,7 @@ func (r *planRuntime) executeRevision(c *gin.Context) {
 		respondPlanStoreError(c, err)
 		return
 	} else {
-		plan = fresh
+		plan = r.sweepLazyTimeouts(fresh)
 	}
 	// Fast failure on the locked snapshot; the authoritative re-check happens
 	// inside UpdatePlan.

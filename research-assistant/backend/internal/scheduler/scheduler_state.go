@@ -111,7 +111,13 @@ func taskDispatchGuard(plan *models.PlanGraph, taskID string) dispatchGuard {
 		if task != nil && task.ID != taskID {
 			return fmt.Errorf("%w: unexpected task", errTaskNotDispatchable)
 		}
-		return dispatchLegality(current, task)
+		if err := dispatchLegality(current, task); err != nil {
+			return err
+		}
+		if requestsRuntimeNetwork(task, runtimeSpecForPlan(current)) && !networkAccessApproved(current, task) {
+			return fmt.Errorf("%w: task requires network approval", errTaskNotDispatchable)
+		}
+		return nil
 	}
 }
 

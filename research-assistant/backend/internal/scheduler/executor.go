@@ -30,21 +30,14 @@ type AgentRunner interface {
 	ExecuteTask(ctx context.Context, task *models.Task, sharedContext map[string]interface{}) error
 }
 
-// networkAccessApproved reports whether the plan explicitly approved network
-// access for this task. Code execution stays offline unless the approval exists.
-func networkAccessApproved(plan *models.PlanGraph, taskID string) bool {
-	if plan == nil {
+// networkAccessApproved rechecks the current task's network requirement before
+// interpreting a persisted decision from this or an older version of the plan.
+func networkAccessApproved(plan *models.PlanGraph, task *models.TaskNode) bool {
+	if plan == nil || !requestsRuntimeNetwork(task, runtimeSpecForPlan(plan)) {
 		return false
 	}
-	for _, action := range plan.RuntimeActions {
-		if action.TaskID != taskID {
-			continue
-		}
-		if action.Kind == models.RuntimeActionNetworkAccess && action.Status == models.RuntimeActionApproved {
-			return true
-		}
-	}
-	return false
+	action := findRuntimeAction(plan, task.ID, models.RuntimeActionNetworkAccess)
+	return action != nil && action.Status == models.RuntimeActionApproved
 }
 
 // DefaultTaskExecutor remains as a lightweight fallback when no real agent router is injected.
@@ -208,7 +201,7 @@ func (e *RoutedTaskExecutor) ExecuteTask(ctx context.Context, plan *models.PlanG
 			"session_id":     plan.SessionID,
 			"project_id":     plan.ProjectID,
 			"runtime_policy": plan.RuntimePolicy,
-			"network_access": networkAccessApproved(plan, task.ID),
+			"network_access": networkAccessApproved(plan, task),
 		},
 		CreatedAt: task.CreatedAt,
 		UpdatedAt: task.UpdatedAt,
@@ -372,7 +365,7 @@ func (e *RoutedTaskExecutor) ExecuteTask(ctx context.Context, plan *models.PlanG
 		if plan.Context != nil {
 			researchConstraints = plan.Context.Constraints
 		}
-		constraintData, _ := json.Marshal(map[string]any{"user_goal": plan.UserIntent, "task": prompts.TaskInstruction(task), "frozen_contract": runtimeTask.Contract, "research_constraints": researchConstraints, "revision": plan.CurrentRevision, "network_access_approved": networkAccessApproved(plan, task.ID)})
+		constraintData, _ := json.Marshal(map[string]any{"user_goal": plan.UserIntent, "task": prompts.TaskInstruction(task), "frozen_contract": runtimeTask.Contract, "research_constraints": researchConstraints, "revision": plan.CurrentRevision, "network_access_approved": networkAccessApproved(plan, task)})
 		ctx = modelresolver.WithConstraints(ctx, string(constraintData))
 		runtimeTask.Metadata["model_profile_id"] = call.Profile.ID
 		runtimeTask.Metadata["model_profile_revision"] = call.Profile.Revision
